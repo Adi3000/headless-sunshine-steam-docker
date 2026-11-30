@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+    tags:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      -
+        name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      -
+        name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+      -
+        name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      -
+        name: Compute image tag
+        id: image
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          case "$EVENT_NAME" in
+            workflow_dispatch) tag="latest" ;;
+            pull_request) tag="${HEAD_REF//\//-}" ;;
+            *) tag="$REF_NAME" ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      -
+        name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          push: false
+          tags: ${{ vars.DOCKERHUB_USERNAME }}/headless-sunshine-steam:${{ steps.image.outputs.tag }}

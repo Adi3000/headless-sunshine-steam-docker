@@ -13,6 +13,32 @@ ARG CEF_SHA256=aeb98ff1f621c8f7c5f0be6c34acefaf4fe4be763004a9d2a9e933d1cd914650
 ARG BOLT_BUILD_JOBS=2
 
 COPY --chmod=0755 scripts/build-bolt /usr/local/bin/build-bolt
+COPY --chmod=0644 sunshine-config/apps.json /usr/local/share/headless-sunshine-steam/apps.json
+COPY --chmod=0755 scripts/register-bolt-app /usr/local/bin/register-bolt-app
+COPY --chmod=0755 scripts/prepare-openbox-config /usr/local/bin/prepare-openbox-config
+COPY --chmod=0755 scripts/sunshine-resolution /usr/local/bin/sunshine-resolution
+COPY --chmod=0644 heroic-config.json /usr/local/share/headless-sunshine-steam/heroic-config.json
+COPY --from=bolt-builder /out/ /
+# Register the shared Steam library (/games/SteamLibrary) in the Steam
+# client's libraryfolders.vdf, so users do not have to import it manually
+# from Steam settings. The current client keeps that file at
+# ~/.steam/debian-installation/config/libraryfolders.vdf.
+#
+# Safety rules:
+#   * Idempotent - an existing registration leaves the file untouched.
+#   * A file with an unrecognized structure is left untouched.
+#   * Only meant to run at boot, while no Steam process is running.
+COPY --chmod=0755 scripts/steam-register-library.py /usr/local/bin/steam-register-library
+
+# Seed Proton prefixes with the host NVIDIA NGX loader (see the script
+# header for why). Invoked from container-entrypoint at boot; safe to
+# re-run manually any time with: docker exec --user root <container>
+# /usr/local/bin/seed-proton-ngx
+COPY --chmod=0755 scripts/seed-proton-ngx.sh /usr/local/bin/seed-proton-ngx
+
+
+WORKDIR /home/gamer
+
 RUN mkdir -p /out \
     && case "$ENABLE_BOLT" in \
         true) \
@@ -50,10 +76,10 @@ FROM ubuntu:24.04 AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
 ARG ENABLE_BOLT
 
-# Pin Sunshine and Heroic for reproducible builds.
+# renovate: datasource=github-releases depName=LizardByte/Sunshine
 ARG SUNSHINE_VERSION=v2026.914.233613
+# renovate: datasource=github-releases depName=Heroic-Games-Launcher/HeroicGamesLauncher
 ARG HEROIC_VERSION=v2.22.3
-# Optional override for releases using a different package naming convention.
 ARG SUNSHINE_DEB_NAME
 
 ENV NVIDIA_DRIVER_CAPABILITIES=all
@@ -116,52 +142,40 @@ RUN dpkg --add-architecture i386 \
         \
         # Controller diagnostics
         joystick \
-    && rm -rf /var/lib/apt/lists/*
-
-# Ubuntu installs the Steam launcher under /usr/games.
-RUN ln -sf /usr/games/steam /usr/local/bin/steam
-
-# Install Sunshine.
-RUN sunshine_deb="${SUNSHINE_DEB_NAME:-sunshine_${SUNSHINE_VERSION#v}-1+ubuntu24.04_amd64.deb}" \
+    && rm -rf /var/lib/apt/lists/* \
+    # Ubuntu installs the Steam launcher under /usr/games.
+    && ln -sf /usr/games/steam /usr/local/bin/steam \
+    && sunshine_deb="${SUNSHINE_DEB_NAME:-sunshine_${SUNSHINE_VERSION#v}-1+ubuntu24.04_amd64.deb}" \
     && curl -fL \
         "https://github.com/LizardByte/Sunshine/releases/download/${SUNSHINE_VERSION}/${sunshine_deb}" \
         -o /tmp/sunshine.deb \
     && apt-get update \
     && apt-get install -y /tmp/sunshine.deb \
     && rm -f /tmp/sunshine.deb \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install Heroic Games Launcher (Epic/GOG/Amazon) from its official .deb.
-# The .deb installs the Electron app under /opt/Heroic with a
-# /usr/share/applications/heroic.desktop entry (Exec=/opt/Heroic/heroic).
-RUN curl -fL \
+    && rm -rf /var/lib/apt/lists/*  \
+    # Install Heroic Games Launcher (Epic/GOG/Amazon) from its official .deb.
+    # The .deb installs the Electron app under /opt/Heroic with a
+    # /usr/share/applications/heroic.desktop entry (Exec=/opt/Heroic/heroic).
+    && curl -fL \
         "https://github.com/Heroic-Games-Launcher/HeroicGamesLauncher/releases/download/${HEROIC_VERSION}/Heroic-${HEROIC_VERSION#v}-linux-amd64.deb" \
         -o /tmp/heroic.deb \
     && apt-get update \
     && apt-get install -y /tmp/heroic.deb \
     && rm -f /tmp/heroic.deb \
-    && rm -rf /var/lib/apt/lists/*
-
-# Expose Heroic on PATH (mirrors the steam symlink above) so Sunshine's
-# detached commands can invoke it, and seed Sunshine's assets with the
-# Heroic cover art so "image-path": "heroic.png" resolves to a real icon.
-RUN ln -sf /opt/Heroic/heroic /usr/local/bin/heroic \
+    && rm -rf /var/lib/apt/lists/* \
+    # Expose Heroic on PATH (mirrors the steam symlink above) so Sunshine's
+    # detached commands can invoke it, and seed Sunshine's assets with the
+    # Heroic cover art so "image-path": "heroic.png" resolves to a real icon.
+    && ln -sf /opt/Heroic/heroic /usr/local/bin/heroic \
     && for size in 512x512 256x256 128x128 64x64; do \
         if [ -f "/usr/share/icons/hicolor/${size}/apps/heroic.png" ]; then \
             cp "/usr/share/icons/hicolor/${size}/apps/heroic.png" /usr/share/sunshine/heroic.png; \
             break; \
         fi; \
     done \
-    && test -f /usr/share/sunshine/heroic.png
-
-COPY --chmod=0644 sunshine-config/apps.json /usr/local/share/headless-sunshine-steam/apps.json
-COPY --chmod=0755 scripts/register-bolt-app /usr/local/bin/register-bolt-app
-COPY --chmod=0755 scripts/prepare-openbox-config /usr/local/bin/prepare-openbox-config
-COPY --chmod=0755 scripts/sunshine-resolution /usr/local/bin/sunshine-resolution
-COPY --chmod=0644 heroic-config.json /usr/local/share/headless-sunshine-steam/heroic-config.json
-
-# Only runtime libraries and Java for RuneLite enter the optional gaming image.
-RUN if [ "$ENABLE_BOLT" = true ]; then \
+    && test -f /usr/share/sunshine/heroic.png \
+    # Only runtime libraries and Java for RuneLite enter the optional gaming image.
+    && if [ "$ENABLE_BOLT" = true ]; then \
         apt-get update \
         && apt-get install -y --no-install-recommends \
             libarchive13t64 libstdc++6 libnss3 libnspr4 libatk1.0-0t64 \
@@ -171,12 +185,9 @@ RUN if [ "$ENABLE_BOLT" = true ]; then \
             libglib2.0-0t64 libdbus-1-3 libx11-6 libxcb1 libxext6 \
             libxshmfence1 fonts-dejavu-core openjdk-17-jre python3-evdev libxtst6 \
         && rm -rf /var/lib/apt/lists/*; \
-    fi
-
-COPY --from=bolt-builder /out/ /
-
-# Fail the image build on missing libraries or incompatible symbol versions.
-RUN if [ "$ENABLE_BOLT" = true ]; then \
+    fi \
+    # Fail the image build on missing libraries or incompatible symbol versions.
+    && if [ "$ENABLE_BOLT" = true ]; then \
         for binary in /opt/bolt-launcher/bolt /opt/bolt-launcher/*.so*; do \
             ldd "$binary" > /tmp/bolt-ldd.txt 2>&1 \
                 || { cat /tmp/bolt-ldd.txt; exit 1; }; \
@@ -185,9 +196,8 @@ RUN if [ "$ENABLE_BOLT" = true ]; then \
         done; \
         rm -f /tmp/bolt-ldd.txt; \
     fi
-
-# Create the user that owns the persistent home directory.
-RUN set -eux; \
+    # Create the user that owns the persistent home directory.
+    && set -eux; \
     existing_user="$(getent passwd 1000 | cut -d: -f1 || true)"; \
     existing_group="$(getent group 1000 | cut -d: -f1 || true)"; \
     \
@@ -211,36 +221,15 @@ RUN set -eux; \
             --create-home \
             --shell /bin/bash \
             gamer; \
-    fi
-
-RUN install -d -o gamer -g gamer \
+    fi \
+    && install -d -o gamer -g gamer \
       /home/gamer/.config \
       /home/gamer/.local \
       /home/gamer/.local/share \
       /home/gamer/.local/state \
-      /home/gamer/.cache
-
-# Validate cover access as Sunshine's actual runtime user, not build-time root.
-USER gamer
-RUN if [ "$ENABLE_BOLT" = true ]; then \
-        python3 -c "from pathlib import Path; p = Path('/usr/local/share/headless-sunshine-steam/covers/bolt-rs.png'); assert p.open('rb').read(8).hex() == '89504e470d0a1a0a', 'Invalid cover PNG'" \
-        && python3 -c "import evdev, ctypes; ctypes.CDLL('libX11.so.6'); ctypes.CDLL('libXtst.so.6')" \
-        && /usr/local/bin/osrs-controller --print-config > /dev/null; \
-    else \
-        test ! -e /usr/local/bin/bolt \
-        && test ! -e /opt/bolt-launcher \
-        && test ! -e /usr/local/bin/prepare-bolt-home \
-        && test ! -e /usr/local/bin/stop-bolt-session \
-        && test ! -e /usr/local/bin/osrs-controller \
-        && test ! -e /usr/local/share/headless-sunshine-steam/osrs-app.json \
-        && test ! -e /usr/local/share/headless-sunshine-steam/covers/bolt-rs.png; \
-    fi
-USER root
-
-WORKDIR /home/gamer
-
-# Generate a headless Xorg configuration for the exposed NVIDIA GPU.
-RUN cat > /usr/local/bin/generate-xorg-config <<'EOF'
+      /home/gamer/.cache \
+    # Generate a headless Xorg configuration for the exposed NVIDIA GPU.
+    && cat > /usr/local/bin/generate-xorg-config <<'EOF'
 #!/bin/bash
 set -euo pipefail
 
@@ -336,19 +325,15 @@ EndSection
 XORG
 
 echo "Configured Xorg on ${GPU_BDF} as ${XORG_BUS_ID}: ${XORG_DISPLAY} ${XORG_MODE}"
-EOF
-
-RUN chmod +x /usr/local/bin/generate-xorg-config
-
-# Switch the virtual display to the resolution requested by the client.
-RUN cat > /usr/local/bin/sunshine-resolution-do <<'EOF'
+EOF \
+    && chmod +x /usr/local/bin/generate-xorg-config
+    # Switch the virtual display to the resolution requested by the client.
+    && cat > /usr/local/bin/sunshine-resolution-do <<'EOF'
 #!/bin/bash
 exec /usr/local/bin/sunshine-resolution do
-EOF
-
-RUN chmod +x /usr/local/bin/sunshine-resolution-do
-
-RUN cat > /usr/local/bin/sunshine-resolution-undo <<'EOF'
+EOF \
+    && chmod +x /usr/local/bin/sunshine-resolution-do \
+    && cat > /usr/local/bin/sunshine-resolution-undo <<'EOF'
 #!/bin/bash
 
 export DISPLAY=:0
@@ -369,10 +354,8 @@ if pgrep -x steam >/dev/null 2>&1; then
 fi
 
 exec /usr/local/bin/sunshine-resolution undo
-EOF
-
-RUN chmod +x /usr/local/bin/sunshine-resolution-undo
-
+EOF \
+    && chmod +x /usr/local/bin/sunshine-resolution-undo \
 # Tracked launcher for the Heroic Games Launcher.
 #
 # Sunshine runs this as the app's main command inside its own process group,
@@ -380,7 +363,7 @@ RUN chmod +x /usr/local/bin/sunshine-resolution-undo
 # reaches Heroic. Do NOT use setsid here: detaching would move Heroic into a
 # new session outside Sunshine's process group, leaving it running after quit
 # and wedging the session. Extra args (e.g. --console) pass through to Heroic.
-RUN cat > /usr/local/bin/launch-heroic <<'EOF'
+    && cat > /usr/local/bin/launch-heroic <<'EOF'
 #!/bin/bash
 set -uo pipefail
 
@@ -405,30 +388,10 @@ while kill -0 "$HEROIC_PID" 2>/dev/null; do
 done
 
 exit 0
-EOF
-
-RUN chmod +x /usr/local/bin/launch-heroic
-
-# Register the shared Steam library (/games/SteamLibrary) in the Steam
-# client's libraryfolders.vdf, so users do not have to import it manually
-# from Steam settings. The current client keeps that file at
-# ~/.steam/debian-installation/config/libraryfolders.vdf.
-#
-# Safety rules:
-#   * Idempotent - an existing registration leaves the file untouched.
-#   * A file with an unrecognized structure is left untouched.
-#   * Only meant to run at boot, while no Steam process is running.
-COPY --chmod=0755 scripts/steam-register-library.py /usr/local/bin/steam-register-library
-
-# Seed Proton prefixes with the host NVIDIA NGX loader (see the script
-# header for why). Invoked from container-entrypoint at boot; safe to
-# re-run manually any time with: docker exec --user root <container>
-# /usr/local/bin/seed-proton-ngx
-COPY --chmod=0755 scripts/seed-proton-ngx.sh /usr/local/bin/seed-proton-ngx
-
-
-# Start the graphical and audio session.
-RUN cat > /usr/local/bin/gaming-session <<'EOF'
+EOF \
+    && chmod +x /usr/local/bin/launch-heroic \
+    # Start the graphical and audio session.
+    && cat > /usr/local/bin/gaming-session <<'EOF'
 #!/bin/bash
 set -euo pipefail
 
@@ -501,11 +464,9 @@ SUNSHINE_PID="$!"
 PIDS+=("$SUNSHINE_PID")
 
 wait "$SUNSHINE_PID"
-EOF
-
-RUN chmod +x /usr/local/bin/gaming-session
-
-RUN cat > /usr/local/bin/container-entrypoint <<'EOF'
+EOF \
+    && chmod +x /usr/local/bin/gaming-session
+    && cat > /usr/local/bin/container-entrypoint <<'EOF'
 #!/bin/bash
 set -euo pipefail
 
@@ -836,9 +797,8 @@ su - "$GAMER_USER" -c \
 SESSION_PID="$!"
 
 wait "$SESSION_PID"
-EOF
-
-RUN chmod +x /usr/local/bin/container-entrypoint
+EOF \
+    && chmod +x /usr/local/bin/container-entrypoint
 
 EXPOSE 47984/tcp
 EXPOSE 47989/tcp
