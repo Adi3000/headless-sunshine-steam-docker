@@ -3,7 +3,7 @@
 ARG ENABLE_BOLT=false
 
 # Compile against the same Ubuntu userspace and CEF bundle used at runtime.
-FROM ubuntu:24.04 AS bolt-builder
+FROM ubuntu:26.04 AS bolt-builder
 ARG DEBIAN_FRONTEND=noninteractive
 ARG ENABLE_BOLT
 ARG BOLT_VERSION=0.24.0
@@ -46,7 +46,7 @@ RUN --mount=type=bind,source=sunshine-config,target=/assets \
         && install -m 0755 /scripts/osrs-controller /out/usr/local/bin/osrs-controller; \
     fi
 
-FROM ubuntu:24.04 AS runtime
+FROM ubuntu:26.04 AS runtime
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG ENABLE_BOLT
