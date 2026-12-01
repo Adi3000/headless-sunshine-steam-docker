@@ -1,0 +1,20 @@
+#!/bin/bash
+
+export DISPLAY=:0
+
+# Like Steam, detached Bolt clients are closed only on Quit Session, not a
+# stream disconnect. Keep this bounded because Sunshine waits for undo hooks.
+if [[ -x /usr/local/bin/stop-bolt-session ]]; then
+    timeout --signal=TERM --kill-after=1s 8s /usr/local/bin/stop-bolt-session || true
+fi
+
+# Sunshine runs this undo command synchronously on every app quit and waits
+# for it without a timeout, so it must never block. Only ask Steam to shut
+# down when a client is actually running: invoking `steam -shutdown` with no
+# client active launches Steam (including slow update downloads), which hangs
+# Moonlight's quit request until the container is restarted.
+if pgrep -x steam >/dev/null 2>&1; then
+    timeout --signal=TERM --kill-after=5s 15s steam -shutdown >/dev/null 2>&1 || true
+fi
+
+exec /usr/local/bin/sunshine-resolution undo
