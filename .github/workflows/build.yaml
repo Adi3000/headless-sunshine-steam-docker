@@ -32,7 +32,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           case "$EVENT_NAME" in
-            workflow_dispatch) tag="latest" ;;
+            workflow_dispatch) tag="dev" ;;
             pull_request) tag="${HEAD_REF//\//-}" ;;
             *) tag="$REF_NAME" ;;
           esac
@@ -41,5 +41,5 @@ jobs:
         name: Build and push
         uses: docker/build-push-action@v7
         with:
-          push: false
+          push: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
           tags: ${{ vars.DOCKERHUB_USERNAME }}/headless-sunshine-steam:${{ steps.image.outputs.tag }}
