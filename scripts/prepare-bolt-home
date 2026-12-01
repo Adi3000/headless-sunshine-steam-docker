@@ -1,5 +1,4 @@
 #!/bin/sh
-set -eu
 
 # The mounted home hides directories created while building the image.
 # Repair these parent directories themselves, not their Steam/game contents.

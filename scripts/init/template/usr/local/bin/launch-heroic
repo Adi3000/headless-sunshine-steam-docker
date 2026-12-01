@@ -1,0 +1,28 @@
+#!/bin/bash
+# Sunshine runs this as the app's main command inside its own process group,
+# so Moonlight Quit (SIGTERM to the group, SIGKILL after exit-timeout) always
+# reaches Heroic. Do NOT use setsid here: detaching would move Heroic into a
+# new session outside Sunshine's process group, leaving it running after quit
+# and wedging the session. Extra args (e.g. --console) pass through to Heroic.
+
+export DISPLAY="${DISPLAY:-:0}"
+
+HEROIC_PID=""
+
+stop_heroic() {
+    if [[ -n "$HEROIC_PID" ]] && kill -0 "$HEROIC_PID" 2>/dev/null; then
+        kill -TERM "$HEROIC_PID" 2>/dev/null || true
+    fi
+}
+
+trap stop_heroic TERM INT
+
+/opt/Heroic/heroic "$@" &
+HEROIC_PID=$!
+
+# A trapped signal interrupts wait, so loop until Heroic is actually gone.
+while kill -0 "$HEROIC_PID" 2>/dev/null; do
+    wait "$HEROIC_PID" 2>/dev/null || true
+done
+
+exit 0

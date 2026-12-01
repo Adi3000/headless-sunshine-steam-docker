@@ -19,7 +19,6 @@
 # Idempotent: files are only touched when missing or hash-different, and a
 # missing seed dir (non-NVIDIA host, custom driver layout) exits quietly.
 # Only 64-bit system32 is seeded — never copy 64-bit DLLs into syswow64.
-set -uo pipefail
 
 SEED_DIR="${NVIDIA_WINE_SEED:-/run/host-nvidia-wine}"
 # Default roots cover Heroic and Steam prefixes; pass explicit roots to
@@ -50,7 +49,7 @@ for root in "${ROOTS[@]}"; do
             [[ -f "$SEED_DIR/$f" ]] || continue
             if [[ ! -f "$system32/$f" ]] || ! cmp -s "$SEED_DIR/$f" "$system32/$f"; then
                 cp -f "$SEED_DIR/$f" "$system32/$f" \
-                    && chown gamer:gamer "$system32/$f" \
+                    && chown ${GAMER_USER}:${GAMER_USER} "$system32/$f" \
                     && echo "seeded $f into $system32" \
                     && seeded=1
             fi

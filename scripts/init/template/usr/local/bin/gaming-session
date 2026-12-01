@@ -1,0 +1,73 @@
+#!/bin/bash
+
+export DISPLAY=:0
+export XDG_RUNTIME_DIR=/run/user/1000
+export PULSE_SERVER=unix:/run/user/1000/pulse/native
+
+PIDS=()
+
+
+cleanup() {
+    for pid in "${PIDS[@]:-}"; do
+        kill "$pid" 2>/dev/null || true
+    done
+}
+
+trap cleanup EXIT TERM INT
+
+pipewire &
+PIDS+=("$!")
+
+sleep 0.2
+
+pipewire-pulse &
+PIDS+=("$!")
+
+wireplumber &
+PIDS+=("$!")
+
+# Wait for PulseAudio compatibility server.
+for _ in $(seq 1 50); do
+    pactl info >/dev/null 2>&1 && break
+    sleep 0.1
+done
+
+# Permanent fallback audio sink for headless operation.
+if ! pactl list short sinks | awk '{print $2}' | grep -qx headless; then
+    pactl load-module module-null-sink \
+        sink_name=headless \
+        sink_properties=device.description=Headless
+fi
+
+pactl set-default-sink headless
+
+# Derive the session configuration each start so persistent homes also receive
+# title bars and the gaming menu, while keeping saved bindings, theme and rules.
+OPENBOX_SOURCE="${XDG_CONFIG_HOME:-$HOME/.config}/openbox/rc.xml"
+if [[ ! -f "$OPENBOX_SOURCE" ]]; then
+    OPENBOX_SOURCE=/etc/xdg/openbox/rc.xml
+fi
+OPENBOX_CONFIG="$XDG_RUNTIME_DIR/openbox-rc.xml"
+if ! /usr/local/bin/prepare-openbox-config "$OPENBOX_SOURCE" "$OPENBOX_CONFIG"; then
+    echo 'Unable to read saved Openbox settings; applying the gaming menu to the default configuration.' >&2
+    /usr/local/bin/prepare-openbox-config /etc/xdg/openbox/rc.xml "$OPENBOX_CONFIG"
+fi
+openbox --config-file "$OPENBOX_CONFIG" &
+PIDS+=("$!")
+
+picom --backend glx &
+PIDS+=("$!")
+
+# Observe gamepads without grabbing them; activate only in an OSRS client.
+# Installed only in Bolt-enabled images, including Desktop/menu launches.
+if [[ -x /usr/local/bin/osrs-controller ]]; then
+    /usr/local/bin/osrs-controller >> "$HOME/.local/state/osrs-controller.log" 2>&1 &
+    PIDS+=("$!")
+fi
+
+/usr/local/bin/configure-gamer.sh
+sunshine &
+SUNSHINE_PID="$!"
+PIDS+=("$SUNSHINE_PID")
+
+wait "$SUNSHINE_PID"
