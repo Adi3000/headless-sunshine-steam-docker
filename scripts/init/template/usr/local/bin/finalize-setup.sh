@@ -32,35 +32,6 @@ fi \
     /home/${GAMER_USER}/.local/state \
     /home/${GAMER_USER}/.cache \
 
-# Match the gamer user to host device-node groups dynamically.
-
-add_device_group() {
-    local path="$1"
-
-    [[ -e "$path" ]] || return 0
-
-    local gid
-    local group
-
-    gid="$(stat -c '%g' "$path")"
-    group="$(getent group "$gid" | cut -d: -f1 || true)"
-
-    if [[ -z "$group" ]]; then
-        group="hostdev-${gid}"
-        groupadd --gid "$gid" "$group"
-    fi
-
-    usermod -aG "$group" "$GAMER_USER"
-}
-
-add_device_group /dev/uinput
-add_device_group /dev/input
-add_device_group /dev/dri
-
-for device in /dev/dri/card* /dev/dri/renderD* /dev/input/event* /dev/input/js*; do
-    [[ -e "$device" ]] && add_device_group "$device"
-done
-
 # Avoid recursively changing ownership of persistent Steam data.
 mkdir -p "$GAMER_HOME" /games
 chown "$GAMER_USER:$GAMER_USER" "$GAMER_HOME"
